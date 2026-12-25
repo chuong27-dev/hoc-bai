@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Giờ học bài</title>
+<style>
+  :root { --bg:#eef4f1; --card:#fbfdfc; --text:#2f4a44; --muted:#6b827c; --main:#7fb5a4; --soft:#e1eee9; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); padding: 24px 16px; line-height: 1.6; }
+  main { max-width: 520px; margin: auto; display: grid; gap: 16px; }
+  h1 { text-align: center; font-size: 1.6rem; }
+  h2 { font-size: 1.1rem; margin-bottom: 8px; }
+  section { background: var(--card); border-radius: 20px; padding: 20px; }
+  .clock { text-align: center; font-size: clamp(3rem, 15vw, 5rem); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .msg { text-align: center; color: var(--muted); margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+  button, input, textarea { font: inherit; border-radius: 12px; padding: 9px 14px; border: 1px solid var(--main); color: var(--text); background: #fff; }
+  button { cursor: pointer; background: var(--soft); }
+  button.primary { background: var(--main); color: #12302a; font-weight: 600; }
+  .time input { width: 76px; }
+  #bg { width: 56px; height: 36px; padding: 3px; cursor: pointer; }
+  textarea, #spLink { width: 100%; }
+  #ytBox iframe, #spBox iframe { display: block; width: 100%; border: 0; border-radius: 12px; margin-top: 12px; }
+  #ytBox iframe { aspect-ratio: 16 / 9; height: auto; }
+  .note { font-size: .9rem; color: var(--muted); margin-top: 8px; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Đến giờ học bài rồi 🌿</h1>
+  <div class="row"><label for="bg">Màu nền</label> <input id="bg" type="color" value="#eef4f1"></div>
+
+  <section>
+    <div class="row time">
+      <label><input id="h" type="number" min="0" max="23" value="0"> giờ</label>
+      <label><input id="m" type="number" min="0" max="59" value="25"> phút</label>
+      <label><input id="s" type="number" min="0" max="59" value="0"> giây</label>
+    </div>
+    <div class="clock" id="clock">00:25:00</div>
+    <p class="msg" id="msg" aria-live="polite">Cài giờ rồi bấm Bắt đầu nhé.</p>
+    <div class="row">
+      <button class="primary" id="start">Bắt đầu</button>
+      <button id="pause">Tạm dừng</button>
+      <button id="reset">Đặt lại</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>YouTube 🎧</h2>
+    <textarea id="ytLink" rows="3" placeholder="Dán link danh sách phát, hoặc nhiều link video (mỗi dòng 1 link)" aria-label="Link YouTube"></textarea>
+    <div class="row">
+      <button id="ytPlay">Mở nhạc</button>
+      <button id="prev">⏮ Bài trước</button>
+      <button id="next">Bài tiếp ⏭</button>
+    </div>
+    <div id="ytBox"><div id="ytPlayer"></div></div>
+    <p class="note" id="ytNote"></p>
+  </section>
+
+  <section>
+    <h2>Spotify 🎵</h2>
+    <input id="spLink" type="url" placeholder="Dán link playlist Spotify" aria-label="Link Spotify">
+    <div class="row"><button id="spPlay">Mở Spotify</button></div>
+    <div id="spBox"></div>
+    <p class="note" id="spNote"></p>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+/* ===== MÀU NỀN ===== */
+function setBg(color) {
+  const n = parseInt(color.slice(1), 16);
+  const dark = (n >> 16) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 < 140;
+  document.body.style.background = color;
+  document.querySelectorAll('h1, label[for="bg"]').forEach(el => el.style.color = dark ? '#fff' : '');
+  $('bg').value = color;
+}
+try { const saved = localStorage.getItem('bg'); if (saved) setBg(saved); } catch (e) {}
+$('bg').oninput = () => {
+  setBg($('bg').value);
+  try { localStorage.setItem('bg', $('bg').value); } catch (e) {}
+};
+
+/* ===== ĐỒNG HỒ ===== */
+let remaining = 1500, endTime = 0, timer = null, audio = null;
+
+function inputSeconds() {
+  const val = (id, max) => Math.min(max, Math.max(0, Math.floor(Number($(id).value)) || 0));
+  return val('h', 23) * 3600 + val('m', 59) * 60 + val('s', 59);
+}
+function show() {
+  const two = n => String(n).padStart(2, '0');
+  const text = two(Math.floor(remaining / 3600)) + ':' + two(Math.floor(remaining / 60) % 60) + ':' + two(remaining % 60);
+  $('clock').textContent = text;
+  document.title = text + ' - Giờ học bài';
+}
+function stop() { clearInterval(timer); timer = null; }
+function beep() {
+  for (let i = 0; i < 3; i++) {
+    const osc = audio.createOscillator();
+    osc.connect(audio.destination);
+    osc.start(audio.currentTime + i * 0.5);
+    osc.stop(audio.currentTime + i * 0.5 + 0.25);
+  }
+}
+function tick() {
+  remaining = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
+  show();
+  if (remaining === 0) { stop(); $('msg').textContent = 'Hết giờ! Nghỉ một chút nhé 🎉'; beep(); }
+}
+function reset() {
+  stop();
+  remaining = inputSeconds();
+  show();
+  $('msg').textContent = 'Cài giờ rồi bấm Bắt đầu nhé.';
+}
+$('start').onclick = () => {
+  if (timer) return;
+  if (remaining === 0) remaining = inputSeconds();
+  if (remaining === 0) { $('msg').textContent = 'Bạn hãy cài thời gian lớn hơn 0.'; return; }
+  if (!audio) audio = new AudioContext();
+  audio.resume();
+  endTime = Date.now() + remaining * 1000;
+  timer = setInterval(tick, 250);
+  $('msg').textContent = 'Đang học, cố lên nào!';
+};
+$('pause').onclick = () => {
+  if (!timer) return;
+  tick();
+  if (timer) { stop(); $('msg').textContent = 'Đang tạm dừng.'; }
+};
+$('reset').onclick = reset;
+['h', 'm', 's'].forEach(id => $(id).onchange = reset);
+
+/* ===== YOUTUBE ===== */
+let player = null, ready = false, pending = null;
+
+// Đọc 1 link, trả về mã video (v) và mã danh sách phát (list)
+function readLink(text) {
+  try {
+    const url = new URL(text);
+    const host = url.hostname.replace(/^(www|m|music)\./, '');
+    let v = null;
+    if (host === 'youtu.be') v = url.pathname.slice(1);
+    else if (host === 'youtube.com') v = url.searchParams.get('v') || (url.pathname.match(/^\/(shorts|live|embed)\/([\w-]+)/) || [])[2];
+    else return null;
+    if (!/^[\w-]{11}$/.test(v)) v = null;
+    const list = url.searchParams.get('list');
+    const index = Math.max(0, (Number(url.searchParams.get('index')) || 1) - 1);
+    return v || list ? { v, list, index } : null;
+  } catch (e) { return null; }
+}
+
+function load(items) {
+  if (items.length === 1 && items[0].list) {
+    player.loadPlaylist({ listType: 'playlist', list: items[0].list, index: items[0].index });
+  } else {
+    player.loadPlaylist(items.map(x => x.v).filter(Boolean));
+  }
+}
+
+$('ytPlay').onclick = () => {
+  const items = $('ytLink').value.split(/\s+/).map(readLink).filter(Boolean);
+  if (!items.length) { $('ytNote').textContent = 'Link YouTube chưa đúng.'; return; }
+  if (!window.YT || !YT.Player) { $('ytNote').textContent = 'YouTube chưa tải xong, bạn thử lại sau vài giây.'; return; }
+  $('ytNote').textContent = '';
+  if (ready) return load(items);
+  pending = items;
+  if (player) return;
+  player = new YT.Player('ytPlayer', {
+    events: {
+      onReady: () => { ready = true; load(pending); },
+      onError: () => $('ytNote').textContent = 'Video này không phát được ở đây, hãy bấm Bài tiếp.'
+    }
+  });
+};
+
+function skip(step) {
+  const list = ready && player.getPlaylist();
+  if (!list || list.length < 2) { $('ytNote').textContent = 'Cần danh sách phát hoặc ít nhất 2 link để chuyển bài.'; return; }
+  $('ytNote').textContent = '';
+  step > 0 ? player.nextVideo() : player.previousVideo();
+}
+$('next').onclick = () => skip(1);
+$('prev').onclick = () => skip(-1);
+
+/* ===== SPOTIFY ===== */
+$('spPlay').onclick = () => {
+  const found = $('spLink').value.match(/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album|track)\/([A-Za-z0-9]+)/);
+  if (!found) { $('spNote').textContent = 'Link Spotify chưa đúng.'; return; }
+  $('spBox').innerHTML = '<iframe title="Trình phát Spotify" height="152" allow="autoplay; encrypted-media" src="https://open.spotify.com/embed/' + found[1] + '/' + found[2] + '"></iframe>';
+  $('spNote').textContent = 'Nếu chỉ nghe được đoạn ngắn, hãy đăng nhập Spotify trên trình duyệt này.';
+};
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
