@@ -9,7 +9,7 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); padding: 24px 16px; line-height: 1.6; }
   main { max-width: 520px; margin: auto; display: grid; gap: 16px; }
-  h1 { text-align: center; font-size: 1.6rem; }
+  h1 { text-align: center; font-size: 1.6rem; overflow-wrap: anywhere; cursor: text; }
   h2 { font-size: 1.1rem; margin-bottom: 8px; }
   section { background: var(--card); border-radius: 20px; padding: 20px; }
   .clock { text-align: center; font-size: clamp(3rem, 15vw, 5rem); font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -24,11 +24,23 @@
   #ytBox iframe, #spBox iframe { display: block; width: 100%; border: 0; border-radius: 12px; margin-top: 12px; }
   #ytBox iframe { aspect-ratio: 16 / 9; height: auto; }
   .note { font-size: .9rem; color: var(--muted); margin-top: 8px; text-align: center; }
+  .days { text-align: center; font-size: 1.1rem; }
+  .days b { font-size: 1.8rem; }
+  #goal { width: 90px; }
+  #task { flex: 1; min-width: 160px; }
+  #list { list-style: none; }
+  #list li { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  #list span { flex: 1; overflow-wrap: anywhere; }
+  #list input:checked + span { text-decoration: line-through; color: var(--muted); }
+  #list button { padding: 2px 10px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Đến giờ học bài rồi 🌿</h1>
+  <h1 id="title" contenteditable="plaintext-only" spellcheck="false" title="Bấm để sửa">Đến giờ học bài rồi 🌿</h1>
+  <div class="row"><button id="full">⛶ Toàn màn hình (F11)</button></div>
+  <section class="days">📅 Bạn đã học <b id="days">0</b> ngày<div>Mỗi ngày cần học <input id="goal" type="number" min="1" max="1440" value="30"> phút</div>
+    <div class="note" id="today"></div></section>
   <div class="row"><label for="bg">Màu nền</label> <input id="bg" type="color" value="#eef4f1"></div>
 
   <section>
@@ -44,6 +56,15 @@
       <button id="pause">Tạm dừng</button>
       <button id="reset">Đặt lại</button>
     </div>
+  </section>
+
+  <section>
+    <h2>Việc cần làm 📝</h2>
+    <div class="row">
+      <input id="task" placeholder="Ví dụ: làm bài tập Toán" aria-label="Việc cần làm">
+      <button id="add">Thêm</button>
+    </div>
+    <ul id="list"></ul>
   </section>
 
   <section>
@@ -84,6 +105,79 @@ $('bg').oninput = () => {
   try { localStorage.setItem('bg', $('bg').value); } catch (e) {}
 };
 
+/* ===== LƯU DỮ LIỆU TRONG TRÌNH DUYỆT ===== */
+function read(key) { try { return JSON.parse(localStorage.getItem(key)) || []; } catch (e) { return []; } }
+function save(key, data) { try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) {} }
+
+/* ===== TIÊU ĐỀ TỰ SỬA ===== */
+const defaultTitle = $('title').textContent;
+try { $('title').textContent = localStorage.getItem('title') || defaultTitle; } catch (e) {}
+$('title').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('title').blur(); } };
+$('title').oninput = () => { try { localStorage.setItem('title', $('title').textContent.trim()); } catch (e) {} };
+$('title').onblur = () => { if (!$('title').textContent.trim()) $('title').textContent = defaultTitle; };
+
+/* ===== ĐẾM NGÀY HỌC ===== */
+let days = read('days');
+let study = {};
+try { study = JSON.parse(localStorage.getItem('study')) || {}; } catch (e) {}
+try { $('goal').value = localStorage.getItem('goal') || 30; } catch (e) {}
+const goalMinutes = () => Math.min(1440, Math.max(1, Math.floor(Number($('goal').value)) || 30));
+
+// Cộng số giây vừa học vào hôm nay, đủ mục tiêu thì tính 1 ngày
+function addStudy(seconds) {
+  const today = new Date().toLocaleDateString('sv');
+  if (study.date !== today) study = { date: today, seconds: 0 };
+  study.seconds += seconds;
+  save('study', study);
+  if (study.seconds >= goalMinutes() * 60 && !days.includes(today)) { days.push(today); save('days', days); }
+  $('days').textContent = days.length;
+  $('today').textContent = 'Hôm nay: ' + Math.floor(study.seconds / 60) + '/' + goalMinutes() + ' phút' + (days.includes(today) ? ' ✅ Đã tính ngày' : '');
+}
+$('goal').onchange = () => {
+  $('goal').value = goalMinutes();
+  save('goal', goalMinutes());
+  addStudy(0);
+};
+addStudy(0);
+
+/* ===== VIỆC CẦN LÀM ===== */
+let tasks = read('tasks');
+function drawTasks() {
+  $('list').innerHTML = '';
+  tasks.forEach((task, i) => {
+    const li = document.createElement('li');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = task.done;
+    box.onchange = () => { task.done = box.checked; save('tasks', tasks); };
+    const text = document.createElement('span');
+    text.textContent = task.text;
+    const del = document.createElement('button');
+    del.textContent = '✕';
+    del.title = 'Xóa việc này';
+    del.onclick = () => { tasks.splice(i, 1); save('tasks', tasks); drawTasks(); };
+    li.append(box, text, del);
+    $('list').append(li);
+  });
+}
+function addTask() {
+  const text = $('task').value.trim();
+  if (!text) return;
+  tasks.push({ text, done: false });
+  $('task').value = '';
+  save('tasks', tasks);
+  drawTasks();
+}
+$('add').onclick = addTask;
+$('task').onkeydown = e => { if (e.key === 'Enter') addTask(); };
+drawTasks();
+
+/* ===== TOÀN MÀN HÌNH ===== */
+function toggleFull() {
+  document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+}
+$('full').onclick = toggleFull;
+
 /* ===== ĐỒNG HỒ ===== */
 let remaining = 1500, endTime = 0, timer = null, audio = null;
 
@@ -107,7 +201,9 @@ function beep() {
   }
 }
 function tick() {
+  const before = remaining;
   remaining = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
+  if (before > remaining) addStudy(before - remaining);
   show();
   if (remaining === 0) { stop(); $('msg').textContent = 'Hết giờ! Nghỉ một chút nhé 🎉'; beep(); }
 }
